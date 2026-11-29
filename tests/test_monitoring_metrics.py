@@ -156,29 +156,178 @@ monitoring:
     assert updated["monitoring"]["mae_by_group"]["New Wing"] == 54.518
 
 
-def test_load_baseline_model_fallback(tmp_path: Path):
-    """Test load_baseline_model gracefully falls back to available model artifact."""
-    import joblib
-    from sklearn.dummy import DummyRegressor
+def _setup_mock_mlflow():
+    """Helper to configure mock MLflow modules and client."""
+    from unittest.mock import MagicMock
+    mock_mlflow = MagicMock()
+    mock_sklearn = MagicMock()
+    mock_client = MagicMock()
+    mock_client_cls = MagicMock(return_value=mock_client)
+
+    mock_mlflow.sklearn = mock_sklearn
+    mock_mlflow.MlflowClient = mock_client_cls
+
+    return mock_mlflow, mock_sklearn, mock_client
+
+
+def test_load_baseline_model_loads_exact_version_2():
+    """Verify load_baseline_model loads exact registered model version 2 from MLflow."""
+    import sys
+    from unittest.mock import patch
     from src.mp131.monitoring_metrics import load_baseline_model
 
-    fake_model_file = tmp_path / "model.joblib"
-    dummy = DummyRegressor().fit([[1]], [10])
-    joblib.dump(dummy, fake_model_file)
+    mock_mlflow, mock_sklearn, mock_client = _setup_mock_mlflow()
+    dummy_model = object()
+    mock_sklearn.load_model.return_value = dummy_model
 
-    loaded = load_baseline_model(
-        model_name="nonexistent_model",
-        baseline_version="999",
-        tracking_uri="sqlite:///nonexistent.db",
-        fallback_path=str(fake_model_file),
-    )
-    assert hasattr(loaded, "predict")
-
-    with pytest.raises(FileNotFoundError):
-        load_baseline_model(
-            model_name="nonexistent_model",
-            baseline_version="999",
-            tracking_uri="sqlite:///nonexistent.db",
-            fallback_path=str(tmp_path / "missing.joblib"),
+    with patch.dict(sys.modules, {"mlflow": mock_mlflow, "mlflow.sklearn": mock_sklearn}):
+        model = load_baseline_model(
+            model_name="mp131-wait-time",
+            baseline_version=2,
+            tracking_uri="sqlite:///mlflow.db",
         )
+
+    assert model is dummy_model
+    mock_mlflow.set_tracking_uri.assert_called_once_with("sqlite:///mlflow.db")
+    mock_client.get_model_version.assert_called_once_with("mp131-wait-time", "2")
+    mock_sklearn.load_model.assert_called_once_with("models:/mp131-wait-time/2")
+
+
+def test_load_baseline_model_raises_if_version_missing():
+    """Simulate MLflow version lookup failure and assert RuntimeError with no fallback."""
+    import sys
+    from unittest.mock import patch
+    from src.mp131.monitoring_metrics import load_baseline_model
+
+    mock_mlflow, mock_sklearn, mock_client = _setup_mock_mlflow()
+    mock_client.get_model_version.side_effect = Exception("Model version 2 not found in registry")
+
+    with patch.dict(sys.modules, {"mlflow": mock_mlflow, "mlflow.sklearn": mock_sklearn}):
+        with pytest.raises(RuntimeError, match="Failed to strictly load registered model 'mp131-wait-time' version '2'"):
+            load_baseline_model(
+                model_name="mp131-wait-time",
+                baseline_version=2,
+                tracking_uri="sqlite:///mlflow.db",
+            )
+
+    mock_sklearn.load_model.assert_not_called()
+
+
+def test_load_baseline_model_raises_if_artifact_cannot_load():
+    """When version 2 exists but artifact loading fails, assert RuntimeError and no substitute loaded."""
+    import sys
+    from unittest.mock import patch
+    from src.mp131.monitoring_metrics import load_baseline_model
+
+    mock_mlflow, mock_sklearn, mock_client = _setup_mock_mlflow()
+    mock_sklearn.load_model.side_effect = Exception("Artifact corrupted or missing")
+
+    with patch.dict(sys.modules, {"mlflow": mock_mlflow, "mlflow.sklearn": mock_sklearn}):
+        with pytest.raises(RuntimeError, match="Failed to strictly load registered model 'mp131-wait-time' version '2'"):
+            load_baseline_model(
+                model_name="mp131-wait-time",
+                baseline_version="2",
+                tracking_uri="sqlite:///mlflow.db",
+            )
+
+    mock_client.get_model_version.assert_called_once_with("mp131-wait-time", "2")
+    # Verify no other version was attempted
+    mock_sklearn.load_model.assert_called_once_with("models:/mp131-wait-time/2")
+
+
+def test_load_baseline_model_never_loads_local_fallback(tmp_path: Path):
+    """Ensure models/model.joblib is never accessed and joblib.load is never called."""
+    import sys
+    from unittest.mock import patch
+    import joblib
+    from src.mp131.monitoring_metrics import load_baseline_model
+
+    # Create dummy local file simulating retrained v3 model
+    fake_model_file = tmp_path / "model.joblib"
+    fake_model_file.write_text("dummy model content", encoding="utf-8")
+
+    mock_mlflow, mock_sklearn, mock_client = _setup_mock_mlflow()
+    mock_client.get_model_version.side_effect = Exception("MLflow connection error")
+
+    with patch.dict(sys.modules, {"mlflow": mock_mlflow, "mlflow.sklearn": mock_sklearn}):
+        with patch.object(joblib, "load") as mock_joblib_load:
+            with pytest.raises(RuntimeError):
+                load_baseline_model(
+                    model_name="mp131-wait-time",
+                    baseline_version=2,
+                    tracking_uri="sqlite:///mlflow.db",
+                )
+            mock_joblib_load.assert_not_called()
+
+
+def test_load_baseline_model_rejects_version_3():
+    """Verify that baseline_version='3' is rejected with RuntimeError and MLflow is not called."""
+    import sys
+    from unittest.mock import patch
+    from src.mp131.monitoring_metrics import load_baseline_model
+
+    mock_mlflow, mock_sklearn, mock_client = _setup_mock_mlflow()
+    with patch.dict(sys.modules, {"mlflow": mock_mlflow, "mlflow.sklearn": mock_sklearn}):
+        with pytest.raises(RuntimeError, match="Monitoring baseline must be registered model version 2."):
+            load_baseline_model(
+                model_name="mp131-wait-time",
+                baseline_version="3",
+                tracking_uri="sqlite:///mlflow.db",
+            )
+
+    mock_mlflow.MlflowClient.assert_not_called()
+    mock_sklearn.load_model.assert_not_called()
+
+
+def test_load_baseline_model_rejects_version_1():
+    """Verify that baseline_version='1' is rejected with RuntimeError and MLflow is not called."""
+    import sys
+    from unittest.mock import patch
+    from src.mp131.monitoring_metrics import load_baseline_model
+
+    mock_mlflow, mock_sklearn, mock_client = _setup_mock_mlflow()
+    with patch.dict(sys.modules, {"mlflow": mock_mlflow, "mlflow.sklearn": mock_sklearn}):
+        with pytest.raises(RuntimeError, match="Monitoring baseline must be registered model version 2."):
+            load_baseline_model(
+                model_name="mp131-wait-time",
+                baseline_version="1",
+                tracking_uri="sqlite:///mlflow.db",
+            )
+
+    mock_mlflow.MlflowClient.assert_not_called()
+    mock_sklearn.load_model.assert_not_called()
+
+
+def test_load_baseline_model_never_uses_latest_or_champion():
+    """Verify alias or latest strings are rejected and only exact version URI is used."""
+    import sys
+    from unittest.mock import patch
+    from src.mp131.monitoring_metrics import load_baseline_model
+
+    # Passing aliases or 'latest' must raise RuntimeError immediately
+    for invalid_version in ["champion", "@champion", "latest", "@latest", "CHAMPION"]:
+        with pytest.raises(RuntimeError, match="Monitoring baseline must be registered model version 2."):
+            load_baseline_model(
+                model_name="mp131-wait-time",
+                baseline_version=invalid_version,
+                tracking_uri="sqlite:///mlflow.db",
+            )
+
+    # When given valid version 2, verify it never queries or loads version 3 or aliases
+    mock_mlflow, mock_sklearn, mock_client = _setup_mock_mlflow()
+    dummy_model = object()
+    mock_sklearn.load_model.return_value = dummy_model
+
+    with patch.dict(sys.modules, {"mlflow": mock_mlflow, "mlflow.sklearn": mock_sklearn}):
+        load_baseline_model(
+            model_name="mp131-wait-time",
+            baseline_version="2",
+            tracking_uri="sqlite:///mlflow.db",
+        )
+
+    mock_client.get_model_version.assert_called_once_with("mp131-wait-time", "2")
+    mock_sklearn.load_model.assert_called_once_with("models:/mp131-wait-time/2")
+    assert "models:/mp131-wait-time/3" not in [call.args[0] for call in mock_sklearn.load_model.call_args_list]
+    assert "models:/mp131-wait-time@champion" not in [call.args[0] for call in mock_sklearn.load_model.call_args_list]
+
 
