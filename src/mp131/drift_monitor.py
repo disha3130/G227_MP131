@@ -267,7 +267,6 @@ def main() -> None:
 
     train_path = data_cfg.get("train_path", "data/raw/train.csv")
     later_path = data_cfg.get("later_path", "data/raw/later.csv")
-    model_path = art_cfg.get("model_path", "models/model.joblib")
     findings_path = art_cfg.get("findings_path", "findings.yaml")
 
     print(f"Loading reference data from: {train_path}")

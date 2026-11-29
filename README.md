@@ -1,4 +1,4 @@
-﻿# OPD Waiting Time Prediction – Patna
+# OPD Waiting Time Prediction – Patna
 
 ## Project Overview
 This project aims to predict the waiting time (in minutes) for patients visiting an Outpatient Department (OPD) in Patna using machine learning.
@@ -41,4 +41,4 @@ Group G227 – B.Tech Computer Science and Engineering:
 - Stage 1: Repository setup and dataset tracking – Completed
 - Stage 2: Data cleaning, model training and MLflow tracking – Completed
 - Stage 3: FastAPI, API testing, Docker, CI/CD, Kubernetes and JSON logging – Completed
-- Stage 4: Drift monitoring, model retraining and holdout predictions – In Progress
+- Stage 4: Drift monitoring, model retraining and holdout predictions – Completed
