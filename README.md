@@ -41,4 +41,4 @@ Group G227 – B.Tech Computer Science and Engineering:
 - Stage 1: Repository setup and dataset tracking – Completed
 - Stage 2: Data cleaning, model training and MLflow tracking – Completed
 - Stage 3: FastAPI, API testing, Docker, CI/CD, Kubernetes and JSON logging – Completed
-- Stage 4: Drift monitoring, model retraining and holdout predictions – Completed
+- Stage 4: Drift monitoring, model retraining and holdout predictions – In Progress

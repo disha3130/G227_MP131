@@ -154,3 +154,31 @@ monitoring:
     assert updated["monitoring"]["worst_served_group"] == "New Wing"
     assert updated["monitoring"]["psi"]["distance_km"] == 3.5514
     assert updated["monitoring"]["mae_by_group"]["New Wing"] == 54.518
+
+
+def test_load_baseline_model_fallback(tmp_path: Path):
+    """Test load_baseline_model gracefully falls back to available model artifact."""
+    import joblib
+    from sklearn.dummy import DummyRegressor
+    from src.mp131.monitoring_metrics import load_baseline_model
+
+    fake_model_file = tmp_path / "model.joblib"
+    dummy = DummyRegressor().fit([[1]], [10])
+    joblib.dump(dummy, fake_model_file)
+
+    loaded = load_baseline_model(
+        model_name="nonexistent_model",
+        baseline_version="999",
+        tracking_uri="sqlite:///nonexistent.db",
+        fallback_path=str(fake_model_file),
+    )
+    assert hasattr(loaded, "predict")
+
+    with pytest.raises(FileNotFoundError):
+        load_baseline_model(
+            model_name="nonexistent_model",
+            baseline_version="999",
+            tracking_uri="sqlite:///nonexistent.db",
+            fallback_path=str(tmp_path / "missing.joblib"),
+        )
+
