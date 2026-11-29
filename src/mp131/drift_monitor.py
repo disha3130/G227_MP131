@@ -287,8 +287,12 @@ def main() -> None:
     print("MODEL PERFORMANCE MONITORING: MAE BY WING")
     print("=" * 80)
     baseline_version = str(mlf_cfg.get("baseline_version", "2"))
+    registered_model_name = mlf_cfg.get("registered_model_name", "mp131-wait-time")
+    tracking_uri = mlf_cfg.get("tracking_uri", "sqlite:///mlflow.db")
     v1_model = load_baseline_model(
+        model_name=registered_model_name,
         baseline_version=baseline_version,
+        tracking_uri=tracking_uri,
         fallback_path=model_path,
     )
 

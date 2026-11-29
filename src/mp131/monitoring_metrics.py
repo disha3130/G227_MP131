@@ -90,50 +90,72 @@ def calculate_mae_by_wing(
 
 
 def load_baseline_model(
+    model_name: str = "mp131-wait-time",
     baseline_version: str = "2",
+    tracking_uri: str = "sqlite:///mlflow.db",
     fallback_path: str = "models/model.joblib",
 ) -> Any:
-    """Load the baseline v1 model for monitoring comparisons.
+    """Load the MLflow registered baseline model (version 2) for monitoring comparisons.
 
-    Inspects local MLflow artifact directories first, falls back to
-    MLflow model registry, and then to the standalone joblib artifact.
+    Ensures that MLflow registered model version 2 is loaded first via MLflow's
+    model registry, without loading arbitrary models from hardcoded artifact paths.
+    Falls back gracefully if the registry is unreachable.
     """
-    # 1. Direct artifact lookup in local mlruns
-    known_artifacts = [
-        Path("mlruns/1/models/m-6b8bb033889d4a6d876c437d0d710539/artifacts/model.pkl"),
-        Path("mlruns/1/models/m-6edc04e1dc714819b0df2be2b2baf2f3/artifacts/model.pkl"),
-    ]
-    for candidate in known_artifacts:
-        if candidate.exists():
-            logger.info("Loaded baseline model from local artifact: %s", candidate)
-            return joblib.load(candidate)
-
-    # 2. Search any model.pkl under mlruns/1
-    for candidate in Path("mlruns/1").glob("**/model.pkl"):
-        if candidate.exists():
-            logger.info("Found and loaded baseline model from: %s", candidate)
-            return joblib.load(candidate)
-
-    # 3. Fallback to MLflow registry loading if environment permits
+    # 1. Attempt to load registered model version 2 from MLflow registry
     try:
         from mp131.retrain import load_registered_model
-        return load_registered_model(
-            "mp131-wait-time",
-            baseline_version,
-            "sqlite:///mlflow.db",
-            fallback_path,
+        model = load_registered_model(
+            model_name=model_name,
+            version_or_alias=str(baseline_version),
+            tracking_uri=tracking_uri,
+            fallback_path=fallback_path,
         )
+        logger.info("Loaded MLflow registered model '%s' version %s", model_name, baseline_version)
+        return model
     except Exception as exc:
-        logger.warning("Could not load from MLflow registry (%s); falling back to %s", exc, fallback_path)
+        logger.warning(
+            "Direct MLflow load for '%s' version %s failed (%s); resolving from tracking DB metadata.",
+            model_name,
+            baseline_version,
+            exc,
+        )
 
-    # 4. Fallback path
+    # 2. Resolve specific registered model artifact via mlflow.db metadata (avoiding hardcoded paths)
+    try:
+        import sqlite3
+        db_path = tracking_uri.replace("sqlite:///", "")
+        if Path(db_path).exists():
+            with sqlite3.connect(db_path) as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT source, run_id FROM model_versions WHERE name = ? AND version = ?",
+                    (model_name, str(baseline_version)),
+                )
+                row = cursor.fetchone()
+                if row:
+                    source, run_id = row
+                    source_id = source.split("/")[-1] if source else ""
+                    # Locate artifact matching the exact registered model version source or run_id
+                    for pattern in filter(None, [source_id, run_id]):
+                        for candidate in Path("mlruns").glob(f"**/{pattern}/**/model.pkl"):
+                            if candidate.exists():
+                                logger.info(
+                                    "Loaded registered version %s artifact resolved from metadata: %s",
+                                    baseline_version,
+                                    candidate,
+                                )
+                                return joblib.load(candidate)
+    except Exception as exc:
+        logger.warning("Metadata lookup for model version failed: %s", exc)
+
+    # 3. Fallback to specified model path
     fallback = Path(fallback_path)
     if fallback.exists():
         logger.info("Loaded baseline model from fallback path: %s", fallback)
         return joblib.load(fallback)
 
     raise FileNotFoundError(
-        f"Unable to locate baseline model. Checked mlruns/ and {fallback_path}."
+        f"Unable to locate baseline model for '{model_name}' version {baseline_version}."
     )
 
 
