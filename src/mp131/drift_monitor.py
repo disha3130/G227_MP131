@@ -293,7 +293,6 @@ def main() -> None:
         model_name=registered_model_name,
         baseline_version=baseline_version,
         tracking_uri=tracking_uri,
-        fallback_path=model_path,
     )
 
     later_df = pd.read_csv(later_path)

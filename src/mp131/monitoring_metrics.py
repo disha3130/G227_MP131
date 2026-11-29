@@ -93,70 +93,60 @@ def load_baseline_model(
     model_name: str = "mp131-wait-time",
     baseline_version: str = "2",
     tracking_uri: str = "sqlite:///mlflow.db",
-    fallback_path: str = "models/model.joblib",
 ) -> Any:
-    """Load the MLflow registered baseline model (version 2) for monitoring comparisons.
+    """Strictly load a specific MLflow registered model version for baseline monitoring.
 
-    Ensures that MLflow registered model version 2 is loaded first via MLflow's
-    model registry, without loading arbitrary models from hardcoded artifact paths.
-    Falls back gracefully if the registry is unreachable.
+    Loads the model exclusively from the MLflow model registry using the exact
+    version URI (`models:/<model_name>/<baseline_version>`). Never falls back to
+    local files, arbitrary artifact paths, or alias lookups.
+
+    Parameters
+    ----------
+    model_name : str, default "mp131-wait-time"
+        Name of the registered MLflow model.
+    baseline_version : str, default "2"
+        Exact registered version number to load (must be version "2").
+    tracking_uri : str, default "sqlite:///mlflow.db"
+        Tracking URI for the MLflow tracking store.
+
+    Returns
+    -------
+    Any
+        The loaded scikit-learn model object.
+
+    Raises
+    ------
+    RuntimeError
+        If the registered version does not exist, registry lookup fails,
+        or the model artifact cannot be loaded.
     """
-    # 1. Attempt to load registered model version 2 from MLflow registry
+    version_str = str(baseline_version).strip()
+    if version_str != "2":
+        raise RuntimeError("Monitoring baseline must be registered model version 2.")
+
     try:
-        from mp131.retrain import load_registered_model
-        model = load_registered_model(
-            model_name=model_name,
-            version_or_alias=str(baseline_version),
-            tracking_uri=tracking_uri,
-            fallback_path=fallback_path,
-        )
-        logger.info("Loaded MLflow registered model '%s' version %s", model_name, baseline_version)
-        return model
-    except Exception as exc:
-        logger.warning(
-            "Direct MLflow load for '%s' version %s failed (%s); resolving from tracking DB metadata.",
-            model_name,
-            baseline_version,
-            exc,
-        )
+        import mlflow
+        import mlflow.sklearn
+        from mlflow import MlflowClient
+    except ImportError as err:
+        raise RuntimeError(
+            "MLflow is required to strictly load the registered baseline model from the registry."
+        ) from err
 
-    # 2. Resolve specific registered model artifact via mlflow.db metadata (avoiding hardcoded paths)
+    model_uri = f"models:/{model_name}/{version_str}"
+
     try:
-        import sqlite3
-        db_path = tracking_uri.replace("sqlite:///", "")
-        if Path(db_path).exists():
-            with sqlite3.connect(db_path) as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT source, run_id FROM model_versions WHERE name = ? AND version = ?",
-                    (model_name, str(baseline_version)),
-                )
-                row = cursor.fetchone()
-                if row:
-                    source, run_id = row
-                    source_id = source.split("/")[-1] if source else ""
-                    # Locate artifact matching the exact registered model version source or run_id
-                    for pattern in filter(None, [source_id, run_id]):
-                        for candidate in Path("mlruns").glob(f"**/{pattern}/**/model.pkl"):
-                            if candidate.exists():
-                                logger.info(
-                                    "Loaded registered version %s artifact resolved from metadata: %s",
-                                    baseline_version,
-                                    candidate,
-                                )
-                                return joblib.load(candidate)
+        mlflow.set_tracking_uri(tracking_uri)
+        client = MlflowClient(tracking_uri=tracking_uri)
+        # Verify that the exact requested registered model version exists
+        client.get_model_version(model_name, version_str)
+        # Load using exact model URI: models:/<model_name>/<version>
+        return mlflow.sklearn.load_model(model_uri)
     except Exception as exc:
-        logger.warning("Metadata lookup for model version failed: %s", exc)
-
-    # 3. Fallback to specified model path
-    fallback = Path(fallback_path)
-    if fallback.exists():
-        logger.info("Loaded baseline model from fallback path: %s", fallback)
-        return joblib.load(fallback)
-
-    raise FileNotFoundError(
-        f"Unable to locate baseline model for '{model_name}' version {baseline_version}."
-    )
+        raise RuntimeError(
+            f"Failed to strictly load registered model '{model_name}' version '{version_str}' "
+            f"from MLflow registry at '{tracking_uri}': {exc}"
+        ) from exc
 
 
 def evaluate_v1_model_on_later(
